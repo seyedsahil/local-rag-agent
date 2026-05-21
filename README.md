@@ -1,33 +1,41 @@
-# Local Markdown RAG Agent
+# Local Markdown RAG App
 
-A small local AI assistant that answers questions from your own Markdown (`.md`) documents using:
+A local Retrieval-Augmented Generation (RAG) application for document-based question answering over Markdown files.
 
-- **Ollama** for local LLM inference
-- **Llama 3 8B** for answer generation
-- **Qdrant** as the vector database
-- **Local embedding model** for semantic search
-- **FastAPI** as the backend API
-- **Single-file React HTML UI** for chatting with your documents
+The app indexes local Markdown documents, retrieves relevant chunks using hybrid search, and generates source-grounded responses using a local LLM.
 
-This project is useful for building a private local documentation assistant, personal knowledge base, interview-prep assistant, or internal engineering notes chatbot.
+It is designed as a reference implementation for understanding the practical building blocks behind RAG systems:
+
+- Document ingestion
+- Chunking
+- Embeddings
+- Vector search
+- Keyword search
+- Hybrid retrieval
+- Prompt construction
+- Context depth tuning
+- Streaming responses
+- Simple authentication
+- Role-based retrieval
+- Short-term conversation memory
 
 ---
 
 ## What This Project Does
 
-This app lets you place Markdown files inside a `docs/` folder and ask natural language questions about them.
+This app lets you place Markdown files inside role-based folders and ask questions through a simple browser UI.
 
 Example questions:
 
 ```text
 Explain Kafka partitions
 What is Redis persistence?
-What is zero-copy transfer?
-Explain RAG from my notes
-Compare Kafka and Redis Streams
+What is RAG?
+How does zero-copy transfer work?
+How is that different from consumer groups?
 ```
 
-The system retrieves relevant chunks from your Markdown files and asks the local LLM to answer using that retrieved context.
+The system retrieves relevant chunks from your Markdown files and asks a local LLM to answer using only that retrieved context.
 
 ---
 
@@ -48,60 +56,99 @@ Convert chunks into embeddings
    ↓
 Store embeddings in Qdrant
    ↓
+Store text chunks for BM25 keyword search
+   ↓
 User asks a question
    ↓
-Find relevant chunks from Qdrant
+Retrieve relevant chunks using hybrid search
    ↓
 Send chunks + question to Llama
    ↓
-Return answer with sources
+Stream grounded answer back to the UI
 ```
 
-This is usually the best approach for document Q&A because your documents can be updated anytime without retraining the model.
+The model does not permanently learn your documents.
+
+Your documents remain the source of truth. The LLM only explains the retrieved context.
+
+---
+
+## Current Features
+
+- Local Markdown document ingestion
+- Local embeddings using Ollama
+- Qdrant vector database
+- BM25 keyword search
+- Hybrid vector + keyword retrieval
+- Simple username/password login
+- Role-based document retrieval
+- Context Depth dropdown for controlling `top_k`
+- Streaming responses through FastAPI
+- Short-term conversation memory
+- Prompt handling for standalone vs follow-up questions
+- Split frontend files: `index.html`, `styles.css`, and `app.js`
+- Source metadata returned with responses
+
+---
+
+## Components Used
+
+- **Ollama** for local model execution
+- **Llama 3 8B** for response generation
+- **mxbai-embed-large** for local embeddings
+- **Qdrant** as the vector database
+- **BM25** using `rank-bm25` for keyword retrieval
+- **FastAPI** for the backend API
+- **React via CDN** for the frontend
+- **Markdown files** as the knowledge source
 
 ---
 
 ## Architecture
 
 ```text
-                ┌────────────────────┐
-                │   Markdown Files   │
-                └─────────┬──────────┘
-                          ↓
-                ┌────────────────────┐
-                │  Ingestion Script  │
-                └─────────┬──────────┘
-                          ↓
-                ┌────────────────────┐
-                │  Chunking Engine   │
-                └─────────┬──────────┘
-                          ↓
-                ┌────────────────────┐
-                │ Embedding Model    │
-                │ mxbai-embed-large  │
-                └─────────┬──────────┘
-                          ↓
-                ┌────────────────────┐
-                │ Qdrant Vector DB   │
-                └─────────┬──────────┘
-                          ↓
-User Question ──→ Query Embedding
-                          ↓
-                ┌────────────────────┐
-                │ Retrieve Chunks    │
-                └─────────┬──────────┘
-                          ↓
-                ┌────────────────────┐
-                │ Prompt Builder     │
-                └─────────┬──────────┘
-                          ↓
-                ┌────────────────────┐
-                │ llama3:8b / Ollama │
-                └─────────┬──────────┘
-                          ↓
-                ┌────────────────────┐
-                │ Answer + Sources   │
-                └────────────────────┘
+                          ┌────────────────────┐
+                          │   Markdown Files   │
+                          │  ai-engineer/docs  │
+                          │ systems-engineer   │
+                          └─────────┬──────────┘
+                                    ↓
+                          ┌────────────────────┐
+                          │  Ingestion Script  │
+                          └─────────┬──────────┘
+                                    ↓
+                          ┌────────────────────┐
+                          │  Chunking Engine   │
+                          └─────────┬──────────┘
+                                    ↓
+                    ┌───────────────┴────────────────┐
+                    ↓                                ↓
+          ┌────────────────────┐           ┌────────────────────┐
+          │ Embedding Model    │           │ BM25 Chunk Index   │
+          │ mxbai-embed-large  │           │ bm25_chunks.json   │
+          └─────────┬──────────┘           └─────────┬──────────┘
+                    ↓                                ↓
+          ┌────────────────────┐           ┌────────────────────┐
+          │ Qdrant Vector DB   │           │ Keyword Retriever  │
+          └─────────┬──────────┘           └─────────┬──────────┘
+                    ↓                                ↓
+                    └───────────────┬────────────────┘
+                                    ↓
+                          ┌────────────────────┐
+                          │ Hybrid Retrieval   │
+                          └─────────┬──────────┘
+                                    ↓
+                          ┌────────────────────┐
+                          │ Prompt Builder     │
+                          └─────────┬──────────┘
+                                    ↓
+                          ┌────────────────────┐
+                          │ llama3:8b / Ollama │
+                          └─────────┬──────────┘
+                                    ↓
+                          ┌────────────────────┐
+                          │ Streaming Answer   │
+                          └────────────────────┘
 ```
 
 ---
@@ -112,17 +159,28 @@ User Question ──→ Query Embedding
 local-rag-agent/
 │
 ├── docs/
-│   ├── kafka-101.md
-│   ├── redis-101.md
-│   └── llm-101.md
+│   ├── ai-engineer/
+│   │   ├── llm-101.md
+│   │   └── rag-101.md
+│   │
+│   └── systems-engineer/
+│       ├── kafka-101.md
+│       ├── redis-101.md
+│       └── zero-copy-101.md
 │
 ├── app/
 │   ├── api.py
 │   ├── ingest.py
 │   ├── query.py
+│   ├── simple_auth.py
 │   └── config.py
 │
-├── local-rag-chat.html
+├── web/
+│   ├── index.html
+│   ├── styles.css
+│   └── app.js
+│
+├── bm25_chunks.json
 ├── docker-compose.yml
 ├── requirements.txt
 └── README.md
@@ -187,7 +245,7 @@ git clone https://github.com/<your-username>/local-rag-agent.git
 cd local-rag-agent
 ```
 
-Create a virtual environment:
+Create a virtual environment.
 
 ### Windows PowerShell
 
@@ -196,7 +254,14 @@ python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 ```
 
-### macOS / Linux
+### Git Bash / macOS / Linux
+
+```bash
+python -m venv .venv
+source .venv/Scripts/activate
+```
+
+For macOS/Linux, use:
 
 ```bash
 python3 -m venv .venv
@@ -223,6 +288,7 @@ ollama
 pydantic
 python-frontmatter
 markdown
+rank-bm25
 ```
 
 ---
@@ -261,26 +327,31 @@ http://localhost:6333
 
 ## Add Markdown Files
 
-Place your Markdown files inside the `docs/` folder.
+Place Markdown files inside the correct role-based folder.
 
 Example:
 
 ```text
 docs/
-├── kafka-101.md
-├── redis-101.md
-├── zero-copy-101.md
-├── llm-101.md
-└── system-design-notes.md
+├── ai-engineer/
+│   ├── llm-101.md
+│   ├── rag-101.md
+│   └── embeddings.md
+│
+└── systems-engineer/
+    ├── kafka-101.md
+    ├── redis-101.md
+    └── zero-copy-101.md
 ```
 
-The app currently indexes files ending with:
+The folder name decides which role can retrieve the document.
 
 ```text
-.md
+docs/ai-engineer/...       → accessible to ai-engineer
+docs/systems-engineer/...  → accessible to systems-engineer
 ```
 
-After adding or modifying Markdown files, you must run ingestion again.
+After adding or modifying Markdown files, rerun ingestion.
 
 ---
 
@@ -294,15 +365,18 @@ python app/ingest.py
 
 This will:
 
-1. Read all `.md` files from `docs/`
-2. Split them into chunks
-3. Generate embeddings using Ollama
-4. Store vectors and metadata in Qdrant
+1. Read all `.md` files recursively from `docs/`
+2. Detect access role from folder name
+3. Split files into chunks
+4. Generate embeddings using Ollama
+5. Store vectors and metadata in Qdrant
+6. Save chunks into `bm25_chunks.json` for keyword search
 
 Expected output:
 
 ```text
 Ingested 42 chunks from 5 Markdown files.
+Saved BM25 keyword index with 42 chunks.
 ```
 
 ---
@@ -343,27 +417,65 @@ http://127.0.0.1:8000
 Incorrect:
 
 ```text
-file:///C:/Users/your-name/local-rag-chat.html
+file:///C:/Users/your-name/index.html
 ```
 
-The HTML page should be served by FastAPI to avoid CORS issues.
+FastAPI serves the frontend and API from the same origin to avoid CORS issues.
 
 ---
 
-## API Usage
+## Demo Users
 
-The main API endpoint is:
+The project uses simple username/password authentication for local learning.
 
-```http
-POST /ask
+```text
+alice / alice123 → ai-engineer
+bob / bob123     → systems-engineer
 ```
 
-Request body:
+User-role mapping is defined in:
+
+```text
+app/simple_auth.py
+```
+
+Example:
+
+```python
+USERS = {
+    "alice": {
+        "password": "alice123",
+        "role": "ai-engineer"
+    },
+    "bob": {
+        "password": "bob123",
+        "role": "systems-engineer"
+    }
+}
+```
+
+This is intentionally simple and not production-grade authentication.
+
+---
+
+## API Endpoints
+
+### `GET /`
+
+Serves the frontend app.
+
+---
+
+### `POST /login`
+
+Validates username/password and returns the user role.
+
+Request:
 
 ```json
 {
-  "question": "Explain Kafka partitions",
-  "top_k": 5
+  "username": "alice",
+  "password": "alice123"
 }
 ```
 
@@ -371,16 +483,100 @@ Response:
 
 ```json
 {
-  "answer": "Kafka partitions allow a topic to be split...",
+  "username": "alice",
+  "role": "ai-engineer"
+}
+```
+
+---
+
+### `POST /ask`
+
+Non-streaming question answering endpoint.
+
+Request:
+
+```json
+{
+  "username": "alice",
+  "password": "alice123",
+  "question": "Explain RAG",
+  "top_k": 5,
+  "conversation_history": []
+}
+```
+
+Response:
+
+```json
+{
+  "answer": "RAG stands for Retrieval-Augmented Generation...",
+  "role": "ai-engineer",
   "sources": [
     {
-      "source": "kafka-101.md",
-      "chunk_index": 3,
-      "score": 0.82
+      "source": "rag-101.md",
+      "chunk_index": 2,
+      "access_role": "ai-engineer",
+      "retrieval_type": "vector+keyword",
+      "hybrid_score": 0.91
     }
   ]
 }
 ```
+
+---
+
+### `POST /ask/stream`
+
+Streaming question answering endpoint.
+
+Request:
+
+```json
+{
+  "username": "alice",
+  "password": "alice123",
+  "question": "Explain RAG",
+  "top_k": 5,
+  "conversation_history": []
+}
+```
+
+Response:
+
+```text
+Streams the answer progressively as plain text.
+```
+
+---
+
+## Test API Using Git Bash / Warp Terminal
+
+### Login
+
+```bash
+curl -X POST "http://127.0.0.1:8000/login" \
+  -H "Content-Type: application/json" \
+  -d '{"username":"alice","password":"alice123"}'
+```
+
+### Non-streaming Ask
+
+```bash
+curl -X POST "http://127.0.0.1:8000/ask" \
+  -H "Content-Type: application/json" \
+  -d '{"username":"alice","password":"alice123","question":"Explain RAG","top_k":5,"conversation_history":[]}'
+```
+
+### Streaming Ask
+
+```bash
+curl -N -X POST "http://127.0.0.1:8000/ask/stream" \
+  -H "Content-Type: application/json" \
+  -d '{"username":"alice","password":"alice123","question":"Explain RAG","top_k":5,"conversation_history":[]}'
+```
+
+The `-N` flag disables curl buffering so streamed tokens appear progressively.
 
 ---
 
@@ -391,27 +587,7 @@ Invoke-RestMethod `
   -Uri "http://127.0.0.1:8000/ask" `
   -Method POST `
   -ContentType "application/json" `
-  -Body '{"question":"Explain Kafka partitions","top_k":5}'
-```
-
----
-
-## Test API Using curl
-
-### macOS / Linux
-
-```bash
-curl -X POST "http://127.0.0.1:8000/ask" \
-  -H "Content-Type: application/json" \
-  -d '{"question":"Explain Kafka partitions","top_k":5}'
-```
-
-### Windows PowerShell
-
-```powershell
-curl.exe -X POST "http://127.0.0.1:8000/ask" `
-  -H "Content-Type: application/json" `
-  -d "{\"question\":\"Explain Kafka partitions\",\"top_k\":5}"
+  -Body '{"username":"alice","password":"alice123","question":"Explain RAG","top_k":5,"conversation_history":[]}'
 ```
 
 ---
@@ -420,7 +596,7 @@ curl.exe -X POST "http://127.0.0.1:8000/ask" `
 
 The UI includes a dropdown called **Context Depth**.
 
-This controls how many relevant chunks are retrieved from Qdrant and sent to the model.
+This controls how many relevant chunks are retrieved and sent to the model.
 
 Options:
 
@@ -442,6 +618,150 @@ Higher values may improve recall, but can also add noise and increase response t
 
 ---
 
+## Role-Based Retrieval
+
+Each chunk stored in Qdrant includes:
+
+```json
+{
+  "source": "rag-101.md",
+  "chunk_index": 3,
+  "text": "...",
+  "access_role": "ai-engineer"
+}
+```
+
+When a user asks a question:
+
+```text
+alice logs in
+   ↓
+role = ai-engineer
+   ↓
+Qdrant filter: access_role == ai-engineer
+   ↓
+Only AI chunks are retrieved
+```
+
+For systems engineering:
+
+```text
+bob logs in
+   ↓
+role = systems-engineer
+   ↓
+Qdrant filter: access_role == systems-engineer
+   ↓
+Only systems chunks are retrieved
+```
+
+Important principle:
+
+> Authorization happens before the LLM sees the context.
+
+The app does not retrieve all chunks and ask the LLM to hide unauthorized content.
+
+---
+
+## Hybrid Search
+
+The app supports hybrid retrieval:
+
+```text
+Vector search using Qdrant
++
+Keyword search using BM25
+=
+Hybrid retrieval
+```
+
+Vector search helps with semantic meaning.
+
+Keyword search helps with exact terms like:
+
+```text
+OAuth
+SAML
+PKCE
+KafkaConsumer
+Redis AOF
+RDB
+NullPointerException
+ERR_CONN_RESET
+config keys
+class names
+method names
+```
+
+The final retriever:
+
+1. Retrieves candidate chunks from Qdrant
+2. Retrieves candidate chunks from BM25
+3. Normalizes scores
+4. Merges and deduplicates chunks
+5. Sorts by hybrid score
+6. Sends the top chunks to the LLM
+
+---
+
+## Conversation Memory
+
+The frontend keeps recent chat messages in memory and sends them with each request as:
+
+```json
+"conversation_history": [
+  {
+    "role": "user",
+    "content": "Explain Kafka partitions"
+  },
+  {
+    "role": "assistant",
+    "content": "Kafka partitions are..."
+  }
+]
+```
+
+The backend uses this only for follow-up questions.
+
+Example follow-up:
+
+```text
+How is that different from consumer groups?
+```
+
+Standalone questions ignore previous conversation.
+
+Example standalone question:
+
+```text
+What is Redis?
+```
+
+This avoids the model continuing a previous topic when the user asks a new independent question.
+
+---
+
+## Prompting Behavior
+
+The prompt is designed around these principles:
+
+```text
+Current user question has highest priority.
+Retrieved document context is the source of truth.
+Conversation history is used only for clear follow-up questions.
+Standalone questions ignore previous conversation.
+The model should not invent facts.
+The model should say when the answer is not in the provided documents.
+```
+
+Expected unknown-answer behavior:
+
+```text
+I could not find this in the provided documents.
+```
+
+---
+
 ## How Answering Works
 
 When you ask:
@@ -455,39 +775,47 @@ The system does this:
 ```text
 Question
    ↓
-Create question embedding
+Authenticate user
    ↓
-Search similar chunks in Qdrant
+Determine role
    ↓
-Retrieve top matching chunks
+Create query embedding
    ↓
-Build prompt with retrieved context
+Run Qdrant vector search with role filter
    ↓
-Ask llama3:8b
+Run BM25 keyword search with role filter
    ↓
-Return answer and sources
-```
-
-The model is instructed to answer only using retrieved context.
-
-If the documents do not contain the answer, the expected response is:
-
-```text
-I could not find this in the provided documents.
+Merge hybrid results
+   ↓
+Build prompt using retrieved context
+   ↓
+Stream answer from llama3:8b
+   ↓
+Return answer with source information
 ```
 
 ---
 
 ## Example Questions
 
+For `ai-engineer`:
+
 ```text
 What is RAG?
+Explain embeddings
+How does chunking affect retrieval?
+What is prompt injection?
+How does conversation memory work?
+```
+
+For `systems-engineer`:
+
+```text
 Explain Kafka consumer groups
 What is Redis pub/sub?
 How does zero-copy transfer work?
 Explain eventual consistency
 Compare RDB and AOF
-What are the failure modes mentioned in my notes?
 ```
 
 ---
@@ -500,17 +828,22 @@ When you add, remove, or edit files in `docs/`, rerun:
 python app/ingest.py
 ```
 
-This refreshes the Qdrant collection.
+This refreshes:
+
+```text
+Qdrant vectors
+bm25_chunks.json
+```
 
 Current behavior:
 
 ```text
-Recreates the collection and indexes all Markdown files again.
+Recreates/reindexes the document collection.
 ```
 
-This is simple and good for small local projects.
+This is simple and suitable for a local reference project.
 
-For larger projects, you can later improve it with incremental indexing.
+For larger projects, use incremental indexing.
 
 ---
 
@@ -518,32 +851,25 @@ For larger projects, you can later improve it with incremental indexing.
 
 ### 1. `422 Unprocessable Entity`
 
-FastAPI expected a JSON body but did not receive one.
+FastAPI expected fields that were missing from the JSON body.
 
-Correct body:
+Make sure `/ask` receives:
 
 ```json
 {
-  "question": "Explain Kafka partitions",
-  "top_k": 5
+  "username": "alice",
+  "password": "alice123",
+  "question": "Explain RAG",
+  "top_k": 5,
+  "conversation_history": []
 }
-```
-
-PowerShell users should prefer:
-
-```powershell
-Invoke-RestMethod `
-  -Uri "http://127.0.0.1:8000/ask" `
-  -Method POST `
-  -ContentType "application/json" `
-  -Body '{"question":"Explain Kafka partitions","top_k":5}'
 ```
 
 ---
 
 ### 2. `Failed to fetch`
 
-Usually caused by opening the HTML file directly.
+Usually caused by opening frontend files directly.
 
 Fix:
 
@@ -565,7 +891,22 @@ uvicorn app.api:app --reload
 
 ---
 
-### 3. `QdrantClient object has no attribute search`
+### 3. `GET /styles.css 404` or `GET /app.js 404`
+
+Use the `web/` folder and FastAPI static mount.
+
+Correct browser paths:
+
+```text
+http://127.0.0.1:8000/web/styles.css
+http://127.0.0.1:8000/web/app.js
+```
+
+If these do not open, check your folder structure.
+
+---
+
+### 4. `QdrantClient object has no attribute search`
 
 Your installed Qdrant client version may not support `client.search()`.
 
@@ -583,9 +924,9 @@ client.search(...)
 
 ---
 
-### 4. Ollama model not found
+### 5. Ollama model not found
 
-If you see an error like model not found, pull the model:
+Pull the models:
 
 ```bash
 ollama pull llama3:8b
@@ -594,7 +935,7 @@ ollama pull mxbai-embed-large
 
 ---
 
-### 5. Qdrant connection error
+### 6. Qdrant connection error
 
 Make sure Qdrant is running:
 
@@ -610,33 +951,47 @@ docker ps
 
 ---
 
+### 7. BM25 file missing
+
+If keyword search fails because `bm25_chunks.json` is missing, rerun:
+
+```bash
+python app/ingest.py
+```
+
+---
+
 ## Recommended Development Flow
 
 ```text
-1. Add Markdown files to docs/
+1. Add Markdown files under docs/ai-engineer or docs/systems-engineer
 2. Run python app/ingest.py
-3. Start API with uvicorn app.api:app --reload
-4. Open http://127.0.0.1:8000
-5. Ask questions
-6. Tune chunking / top_k / prompt as needed
+3. Start Qdrant with docker compose up -d
+4. Start API with uvicorn app.api:app --reload
+5. Open http://127.0.0.1:8000
+6. Login as alice or bob
+7. Ask questions
+8. Tune chunking, prompt, top_k, and retrieval weights
 ```
 
 ---
 
 ## Current Limitations
 
-This is a simple local RAG starter project.
+This is still a local reference implementation.
 
 Current limitations:
 
-- No user authentication
-- No streaming responses
-- No conversation memory
-- No hybrid keyword + vector search
+- Simple username/password auth only
+- No JWT/OAuth/SSO
+- No persistent chat sessions
 - No reranking
 - No incremental document indexing
-- No document-level access control
+- No PDF/DOCX/HTML support yet
 - No production deployment setup
+- No monitoring or evaluation framework
+- No document upload UI
+- No production-grade secrets management
 
 ---
 
@@ -644,18 +999,19 @@ Current limitations:
 
 Future enhancements:
 
-- Add chat history
-- Add streaming responses
-- Add source preview in UI
+- Add JWT or OAuth2/OIDC authentication
+- Add persistent chat sessions
+- Add reranking after hybrid retrieval
+- Add incremental indexing using file hashes
 - Add Markdown-aware chunking by headings
-- Add hybrid search
-- Add reranking
-- Add file upload support
-- Add document delete/reindex API
+- Add PDF/DOCX/HTML parsing
+- Add source preview in UI
+- Add document upload and reindex API
 - Add evaluation test set
+- Add observability and logs
 - Add Dockerfile for the API
-- Add local authentication
-- Add support for PDFs and text files
+- Add production deployment setup
+- Add document-level ACLs beyond simple role folders
 
 ---
 
@@ -675,23 +1031,41 @@ For Markdown files, prefer chunking around headings:
 
 ### Store metadata
 
-Each chunk should store:
+Each chunk should store useful metadata:
 
 ```json
 {
   "source": "file-name.md",
+  "file_path": "docs/ai-engineer/file-name.md",
   "chunk_index": 1,
-  "text": "chunk text"
+  "text": "chunk text",
+  "access_role": "ai-engineer"
 }
+```
+
+### Filter before the LLM
+
+Do not send unauthorized chunks to the model.
+
+Correct:
+
+```text
+Filter by role during retrieval.
+```
+
+Incorrect:
+
+```text
+Retrieve everything and ask the LLM to hide restricted content.
 ```
 
 ### Keep answers grounded
 
-The LLM should be instructed to answer only from retrieved context.
+The LLM should answer only from retrieved context.
 
 ### Return sources
 
-Always show which files were used.
+Always show which files/chunks were used.
 
 This improves trust and makes debugging easier.
 
@@ -703,11 +1077,13 @@ This project works because each component has a clear job:
 
 ```text
 Markdown files = source of truth
-Qdrant = remembers where relevant knowledge is
-Embeddings = help find meaning
+Qdrant = semantic vector search
+BM25 = exact keyword search
+Hybrid retrieval = better context selection
+Embeddings = convert meaning into vectors
 Llama = explains retrieved knowledge
 FastAPI = controls the workflow
-React HTML = simple chat interface
+React frontend = chat interface
 ```
 
 The model does not permanently learn your files.
@@ -723,11 +1099,11 @@ No license is currently provided.
 This repository is shared for personal learning and reference only.
 Reuse, redistribution, or modification is not permitted without permission.
 
-Note: Might add the license later
+Note: A license may be added later.
 
 ---
 
 ## Author
 
-Built as a local AI engineering learning project as part of portfolio building.
+Built as a local AI engineering reference project.
 
