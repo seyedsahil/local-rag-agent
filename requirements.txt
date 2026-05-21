@@ -5,3 +5,4 @@ ollama
 python-frontmatter
 markdown
 pydantic
+rank-bm25

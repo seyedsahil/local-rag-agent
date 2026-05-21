@@ -1,6 +1,10 @@
+import json
+import re
+
 import ollama
 from qdrant_client import QdrantClient
 from qdrant_client.http.models import Filter, FieldCondition, MatchValue
+from rank_bm25 import BM25Okapi
 
 COLLECTION_NAME = "local_md_docs"
 QDRANT_URL = "http://localhost:6333"
@@ -8,6 +12,35 @@ EMBED_MODEL = "mxbai-embed-large"
 CHAT_MODEL = "llama3:8b"
 
 client = QdrantClient(url=QDRANT_URL)
+
+BM25_INDEX_FILE = "bm25_chunks.json"
+
+_bm25_documents = None
+_bm25_model = None
+_bm25_tokenized_corpus = None
+
+
+def tokenize(text: str) -> list[str]:
+    return re.findall(r"[a-zA-Z0-9_./:-]+", text.lower())
+
+
+def load_bm25_index():
+    global _bm25_documents, _bm25_model, _bm25_tokenized_corpus
+
+    if _bm25_model is not None:
+        return _bm25_documents, _bm25_model
+
+    with open(BM25_INDEX_FILE, "r", encoding="utf-8") as f:
+        _bm25_documents = json.load(f)
+
+    _bm25_tokenized_corpus = [
+        tokenize(doc["text"])
+        for doc in _bm25_documents
+    ]
+
+    _bm25_model = BM25Okapi(_bm25_tokenized_corpus)
+
+    return _bm25_documents, _bm25_model
 
 
 def get_embedding(text: str) -> list[float]:
@@ -18,7 +51,52 @@ def get_embedding(text: str) -> list[float]:
     return response["embedding"]
 
 
-def retrieve_context(question: str, top_k: int = 5, role: str = "ai-engineer") -> list[dict]:
+def retrieve_keyword_context(
+        question: str,
+        top_k: int = 5,
+        role: str = "ai-engineer"
+) -> list[dict]:
+    documents, bm25 = load_bm25_index()
+
+    tokenized_query = tokenize(question)
+    scores = bm25.get_scores(tokenized_query)
+
+    ranked_indexes = sorted(
+        range(len(scores)),
+        key=lambda i: scores[i],
+        reverse=True
+    )
+
+    chunks = []
+
+    for index in ranked_indexes:
+        doc = documents[index]
+
+        if doc.get("access_role") != role:
+            continue
+
+        score = float(scores[index])
+
+        if score <= 0:
+            continue
+
+        chunks.append({
+            "retrieval_type": "keyword",
+            "score": score,
+            "source": doc.get("source"),
+            "file_path": doc.get("file_path"),
+            "chunk_index": doc.get("chunk_index"),
+            "access_role": doc.get("access_role"),
+            "text": doc.get("text")
+        })
+
+        if len(chunks) >= top_k:
+            break
+
+    return chunks
+
+
+def retrieve_vector_context(question: str, top_k: int = 5, role: str = "ai-engineer") -> list[dict]:
     query_vector = get_embedding(question)
 
     response = client.query_points(
@@ -48,6 +126,104 @@ def retrieve_context(question: str, top_k: int = 5, role: str = "ai-engineer") -
         })
 
     return chunks
+
+
+def retrieve_context(
+        question: str,
+        top_k: int = 5,
+        role: str = "ai-engineer"
+) -> list[dict]:
+    candidate_k = max(top_k * 3, 10)
+
+    vector_chunks = retrieve_vector_context(
+        question=question,
+        top_k=candidate_k,
+        role=role
+    )
+
+    keyword_chunks = retrieve_keyword_context(
+        question=question,
+        top_k=candidate_k,
+        role=role
+    )
+
+    hybrid_chunks = merge_hybrid_results(
+        vector_chunks=vector_chunks,
+        keyword_chunks=keyword_chunks,
+        final_top_k=top_k
+    )
+
+    return hybrid_chunks
+
+
+def normalize_scores(chunks: list[dict]) -> list[dict]:
+    if not chunks:
+        return []
+
+    max_score = max(chunk["score"] for chunk in chunks)
+
+    if max_score == 0:
+        return chunks
+
+    normalized = []
+
+    for chunk in chunks:
+        copied = chunk.copy()
+        copied["normalized_score"] = chunk["score"] / max_score
+        normalized.append(copied)
+
+    return normalized
+
+
+def merge_hybrid_results(
+        vector_chunks: list[dict],
+        keyword_chunks: list[dict],
+        final_top_k: int
+) -> list[dict]:
+    vector_chunks = normalize_scores(vector_chunks)
+    keyword_chunks = normalize_scores(keyword_chunks)
+
+    merged = {}
+
+    for chunk in vector_chunks:
+        key = f"{chunk.get('file_path')}::{chunk.get('chunk_index')}"
+
+        existing = merged.get(key)
+
+        vector_score = chunk.get("normalized_score", 0)
+
+        if not existing:
+            chunk["hybrid_score"] = 0.7 * vector_score
+            chunk["retrieval_type"] = "vector"
+            merged[key] = chunk
+        else:
+            existing["hybrid_score"] += 0.7 * vector_score
+            existing["retrieval_type"] += "+vector"
+
+    for chunk in keyword_chunks:
+        key = f"{chunk.get('file_path')}::{chunk.get('chunk_index')}"
+
+        existing = merged.get(key)
+
+        keyword_score = chunk.get("normalized_score", 0)
+
+        if not existing:
+            chunk["hybrid_score"] = 0.3 * keyword_score
+            chunk["retrieval_type"] = "keyword"
+            merged[key] = chunk
+        else:
+            existing["hybrid_score"] += 0.3 * keyword_score
+
+            if "keyword" not in existing["retrieval_type"]:
+                existing["retrieval_type"] += "+keyword"
+
+    ranked = sorted(
+        merged.values(),
+        key=lambda chunk: chunk.get("hybrid_score", 0),
+        reverse=True
+    )
+
+    return ranked[:final_top_k]
 
 
 def is_follow_up_question(question: str) -> bool:
@@ -179,7 +355,7 @@ def ask_local_agent(
         role: str = "ai-engineer",
         conversation_history: list | None = None
 ) -> dict:
-    chunks = retrieve_context(
+    chunks = retrieve_vector_context(
         question=question,
         top_k=top_k,
         role=role
@@ -207,8 +383,10 @@ def ask_local_agent(
         {
             "source": chunk["source"],
             "chunk_index": chunk["chunk_index"],
-            "access_role": chunk["access_role"],
-            "score": chunk["score"]
+            "access_role": chunk.get("access_role"),
+            "retrieval_type": chunk.get("retrieval_type"),
+            "hybrid_score": chunk.get("hybrid_score"),
+            "score": chunk.get("score")
         }
         for chunk in chunks
     ]
@@ -226,7 +404,7 @@ def stream_local_agent(
         role: str = "ai-engineer",
         conversation_history: list | None = None
 ):
-    chunks = retrieve_context(
+    chunks = retrieve_vector_context(
         question=question,
         top_k=top_k,
         role=role
@@ -261,8 +439,9 @@ def stream_local_agent(
         sources_text += (
             f"- {chunk['source']} "
             f"| chunk {chunk['chunk_index']} "
-            f"| role {chunk['access_role']} "
-            f"| score {chunk['score']:.3f}\n"
+            f"| role {chunk.get('access_role')} "
+            f"| retrieval {chunk.get('retrieval_type')} "
+            f"| hybrid_score {chunk.get('hybrid_score', 0):.3f}\n"
         )
 
     yield sources_text

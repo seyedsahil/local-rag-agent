@@ -1,9 +1,12 @@
+import json
 import uuid
 from pathlib import Path
 
 import ollama
 from qdrant_client import QdrantClient
 from qdrant_client.models import Distance, VectorParams, PointStruct
+
+BM25_INDEX_FILE = "bm25_chunks.json"
 
 DOCS_DIR = Path("docs")
 COLLECTION_NAME = "local_md_docs"
@@ -72,6 +75,7 @@ def detect_access_role(file_path: Path) -> str:
 
 def ingest_documents():
     md_files = list(DOCS_DIR.rglob("*.md"))
+    bm25_documents = []
 
     if not md_files:
         raise RuntimeError("No Markdown files found in docs/")
@@ -89,24 +93,33 @@ def ingest_documents():
         for index, chunk in enumerate(chunks):
             embedding = get_embedding(chunk)
 
+            payload = {
+                "source": file_path.name,
+                "file_path": str(file_path),
+                "chunk_index": index,
+                "text": chunk,
+                "access_role": detect_access_role(file_path)
+            }
+
             points.append(
                 PointStruct(
                     id=str(uuid.uuid4()),
                     vector=embedding,
-                    payload={
-                        "source": file_path.name,
-                        "file_path": str(file_path),
-                        "chunk_index": index,
-                        "text": chunk,
-                        "access_role": detect_access_role(file_path),
-                    }
+                    payload=payload
                 )
             )
+
+            bm25_documents.append(payload)
 
     client.upsert(
         collection_name=COLLECTION_NAME,
         points=points
     )
+
+    with open(BM25_INDEX_FILE, "w", encoding="utf-8") as f:
+        json.dump(bm25_documents, f, ensure_ascii=False, indent=2)
+
+    print(f"Saved BM25 keyword index with {len(bm25_documents)} chunks.")
 
     print(f"Ingested {len(points)} chunks from {len(md_files)} Markdown files.")
 
