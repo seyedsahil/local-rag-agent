@@ -50,7 +50,47 @@ def retrieve_context(question: str, top_k: int = 5, role: str = "ai-engineer") -
     return chunks
 
 
-def build_prompt(question: str, chunks: list[dict]) -> str:
+def is_follow_up_question(question: str) -> bool:
+    q = question.lower().strip()
+
+    follow_up_signals = [
+        "that",
+        "this",
+        "it",
+        "they",
+        "them",
+        "those",
+        "these",
+        "same",
+        "above",
+        "previous",
+        "earlier",
+        "compare",
+        "difference",
+        "different",
+        "how is",
+        "how are",
+        "why does",
+        "why do",
+        "explain more",
+        "tell me more",
+        "give example",
+        "give examples",
+        "can you expand",
+        "expand on",
+        "what about",
+        "in that case",
+        "in this case"
+    ]
+
+    return any(signal in q for signal in follow_up_signals)
+
+
+def build_prompt(
+        question: str,
+        chunks: list[dict],
+        conversation_history: list | None = None
+) -> str:
     context = "\n\n".join(
         [
             f"Source: {chunk['source']} | Chunk: {chunk['chunk_index']}\n{chunk['text']}"
@@ -58,35 +98,98 @@ def build_prompt(question: str, chunks: list[dict]) -> str:
         ]
     )
 
+    should_use_history = is_follow_up_question(question)
+
+    chat_history = (
+        format_conversation_history(conversation_history)
+        if should_use_history
+        else "Not used. The current question is treated as a standalone question."
+    )
+
     return f"""
 You are a local documentation assistant.
 
-Answer the user's question using only the context below.
+Your job is to answer the CURRENT USER QUESTION using the RETRIEVED DOCUMENT CONTEXT.
+
+Very important:
+- The current user question has highest priority.
+- Retrieved document context is the source of truth.
+- Conversation history is only used when the current question is clearly a follow-up.
+- If the current question is standalone, ignore previous conversation completely.
+- Do not continue answering the previous question unless the current question clearly asks for that.
+
+Question classification:
+- Use conversation history only for follow-up questions like:
+  "How is that different?", "Explain more", "What about this?", "Compare them".
+- Do not use conversation history for standalone questions like:
+  "What is Redis?", "Explain Kafka", "What is RAG?", "What is OAuth?".
 
 Rules:
-- If the answer is not present in the context, say: "I could not find this in the provided documents."
+- Answer only the current user question.
+- Use only the retrieved document context as factual support.
+- If the answer is not present in the retrieved context, say:
+  "I could not find this in the provided documents."
 - Do not invent facts.
-- Keep the answer clear and technical.
+- Do not repeat the same point unnecessarily.
+- Keep the answer concise and technical.
 - Mention the source file names used.
 
-Context:
+Conversation history:
+{chat_history}
+
+Retrieved document context:
 {context}
 
-User question:
+Current user question:
 {question}
 
-Answer:
+Answer the current user question only:
 """
 
 
-def ask_local_agent(question: str, top_k: int = 5, role: str = "ai-engineer") -> dict:
+def format_conversation_history(conversation_history: list | None) -> str:
+    if not conversation_history:
+        return "No previous conversation."
+
+    formatted_messages = []
+
+    recent_messages = conversation_history[-4:]
+
+    for message in recent_messages:
+        role = message.role if hasattr(message, "role") else message.get("role")
+        content = message.content if hasattr(message, "content") else message.get("content")
+
+        if role not in ["user", "assistant"]:
+            continue
+
+        if not content:
+            continue
+
+        formatted_messages.append(f"{role.upper()}: {content}")
+
+    if not formatted_messages:
+        return "No previous conversation."
+
+    return "\n\n".join(formatted_messages)
+
+
+def ask_local_agent(
+        question: str,
+        top_k: int = 5,
+        role: str = "ai-engineer",
+        conversation_history: list | None = None
+) -> dict:
     chunks = retrieve_context(
         question=question,
         top_k=top_k,
         role=role
     )
 
-    prompt = build_prompt(question, chunks)
+    prompt = build_prompt(
+        question=question,
+        chunks=chunks,
+        conversation_history=conversation_history
+    )
 
     response = ollama.chat(
         model=CHAT_MODEL,
@@ -115,6 +218,54 @@ def ask_local_agent(question: str, top_k: int = 5, role: str = "ai-engineer") ->
         "role": role,
         "sources": sources
     }
+
+
+def stream_local_agent(
+        question: str,
+        top_k: int = 5,
+        role: str = "ai-engineer",
+        conversation_history: list | None = None
+):
+    chunks = retrieve_context(
+        question=question,
+        top_k=top_k,
+        role=role
+    )
+
+    prompt = build_prompt(
+        question=question,
+        chunks=chunks,
+        conversation_history=conversation_history
+    )
+
+    stream = ollama.chat(
+        model=CHAT_MODEL,
+        messages=[
+            {
+                "role": "user",
+                "content": prompt
+            }
+        ],
+        stream=True
+    )
+
+    for part in stream:
+        content = part.get("message", {}).get("content", "")
+
+        if content:
+            yield content
+
+    sources_text = "\n\n---\nSources:\n"
+
+    for chunk in chunks:
+        sources_text += (
+            f"- {chunk['source']} "
+            f"| chunk {chunk['chunk_index']} "
+            f"| role {chunk['access_role']} "
+            f"| score {chunk['score']:.3f}\n"
+        )
+
+    yield sources_text
 
 
 if __name__ == "__main__":
