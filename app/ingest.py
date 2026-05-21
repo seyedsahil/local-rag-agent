@@ -57,8 +57,21 @@ def recreate_collection(vector_size: int):
     )
 
 
+def detect_access_role(file_path: Path) -> str:
+    print(f"Detecting access role for {file_path}")
+    parts = file_path.parts
+
+    if "ai-engineer" in parts:
+        return "ai-engineer"
+
+    if "systems-engineer" in parts:
+        return "systems-engineer"
+
+    raise ValueError(f"Cannot determine access role for {file_path}")
+
+
 def ingest_documents():
-    md_files = list(DOCS_DIR.glob("*.md"))
+    md_files = list(DOCS_DIR.rglob("*.md"))
 
     if not md_files:
         raise RuntimeError("No Markdown files found in docs/")
@@ -82,8 +95,10 @@ def ingest_documents():
                     vector=embedding,
                     payload={
                         "source": file_path.name,
+                        "file_path": str(file_path),
                         "chunk_index": index,
-                        "text": chunk
+                        "text": chunk,
+                        "access_role": detect_access_role(file_path),
                     }
                 )
             )

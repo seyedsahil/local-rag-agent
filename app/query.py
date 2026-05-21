@@ -1,5 +1,6 @@
 import ollama
 from qdrant_client import QdrantClient
+from qdrant_client.http.models import Filter, FieldCondition, MatchValue
 
 COLLECTION_NAME = "local_md_docs"
 QDRANT_URL = "http://localhost:6333"
@@ -17,12 +18,20 @@ def get_embedding(text: str) -> list[float]:
     return response["embedding"]
 
 
-def retrieve_context(question: str, top_k: int = 5) -> list[dict]:
+def retrieve_context(question: str, top_k: int = 5, role: str = "ai-engineer") -> list[dict]:
     query_vector = get_embedding(question)
 
     response = client.query_points(
         collection_name=COLLECTION_NAME,
         query=query_vector,
+        query_filter=Filter(
+            must=[
+                FieldCondition(
+                    key="access_role",
+                    match=MatchValue(value=role),
+                )
+            ]
+        ),
         limit=top_k,
         with_payload=True
     )
@@ -34,6 +43,7 @@ def retrieve_context(question: str, top_k: int = 5) -> list[dict]:
             "score": point.score,
             "source": point.payload.get("source"),
             "chunk_index": point.payload.get("chunk_index"),
+            "access_role": point.payload.get("access_role"),
             "text": point.payload.get("text")
         })
 
@@ -69,8 +79,12 @@ Answer:
 """
 
 
-def ask_local_agent(question: str) -> dict:
-    chunks = retrieve_context(question)
+def ask_local_agent(question: str, top_k: int = 5, role: str = "ai-engineer") -> dict:
+    chunks = retrieve_context(
+        question=question,
+        top_k=top_k,
+        role=role
+    )
 
     prompt = build_prompt(question, chunks)
 
@@ -90,6 +104,7 @@ def ask_local_agent(question: str) -> dict:
         {
             "source": chunk["source"],
             "chunk_index": chunk["chunk_index"],
+            "access_role": chunk["access_role"],
             "score": chunk["score"]
         }
         for chunk in chunks
@@ -97,6 +112,7 @@ def ask_local_agent(question: str) -> dict:
 
     return {
         "answer": answer,
+        "role": role,
         "sources": sources
     }
 

@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+
   <title>Local RAG Chat</title>
 
   <!-- React via CDN: no React dev server required -->
@@ -54,6 +55,17 @@
       box-shadow: 0 18px 40px rgba(15, 23, 42, 0.08);
     }
 
+    .login-shell {
+      width: 100%;
+      max-width: 440px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      overflow: hidden;
+      box-shadow: 0 18px 40px rgba(15, 23, 42, 0.08);
+      align-self: center;
+    }
+
     .header {
       padding: 18px 22px;
       border-bottom: 1px solid var(--border);
@@ -78,6 +90,34 @@
       font-size: 12px;
       color: var(--muted);
       white-space: nowrap;
+      text-align: right;
+    }
+
+    .role-pill {
+      display: inline-block;
+      margin-bottom: 4px;
+      padding: 4px 8px;
+      border-radius: 999px;
+      background: #eef2ff;
+      color: #3730a3;
+      font-weight: 700;
+      font-size: 11px;
+    }
+
+    .logout-btn {
+      margin-top: 6px;
+      background: #ffffff;
+      color: var(--text);
+      border: 1px solid var(--border);
+      min-width: auto;
+      height: auto;
+      padding: 7px 10px;
+      border-radius: 10px;
+      font-size: 12px;
+    }
+
+    .logout-btn:hover {
+      border-color: var(--accent);
     }
 
     .controls {
@@ -107,19 +147,27 @@
       color: var(--muted);
     }
 
-    select {
-      min-width: 190px;
+    select,
+    input {
       border: 1px solid var(--border);
       border-radius: 10px;
       background: white;
-      padding: 9px 10px;
+      padding: 10px 11px;
       font: inherit;
-      font-size: 13px;
+      font-size: 14px;
       color: var(--text);
       outline: none;
     }
 
-    select:focus {
+    select {
+      min-width: 190px;
+      font-size: 13px;
+      padding: 9px 10px;
+    }
+
+    select:focus,
+    input:focus,
+    textarea:focus {
       border-color: var(--accent);
       box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
     }
@@ -235,11 +283,6 @@
       outline: none;
     }
 
-    textarea:focus {
-      border-color: var(--accent);
-      box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
-    }
-
     button {
       border: none;
       border-radius: 14px;
@@ -272,10 +315,58 @@
       border-radius: 999px;
       cursor: pointer;
       font-size: 13px;
+      min-width: auto;
     }
 
     .chip:hover {
       border-color: var(--accent);
+    }
+
+    .login-form {
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .field label {
+      font-size: 13px;
+      font-weight: 600;
+    }
+
+    .login-error {
+      color: var(--danger);
+      background: #fef2f2;
+      border: 1px solid #fecaca;
+      border-radius: 10px;
+      padding: 10px;
+      font-size: 13px;
+    }
+
+    .login-help {
+      color: var(--muted);
+      background: #fafafa;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+      font-size: 12px;
+      line-height: 1.6;
+    }
+
+    .login-button {
+      height: 44px;
+    }
+
+    code {
+      background: #f3f4f6;
+      border-radius: 5px;
+      padding: 1px 4px;
     }
 
     @media (max-width: 640px) {
@@ -288,9 +379,19 @@
         border-radius: 0;
       }
 
+      .login-shell {
+        min-height: 100vh;
+        border-radius: 0;
+        border: none;
+      }
+
       .header {
         flex-direction: column;
         align-items: flex-start;
+      }
+
+      .status {
+        text-align: left;
       }
 
       .controls {
@@ -327,26 +428,111 @@
       Serve this file from FastAPI:
         http://127.0.0.1:8000
 
-      This relative endpoint avoids CORS:
-        /ask
+      Required backend endpoints:
+        GET  /
+        POST /login
+        POST /ask
+
+      /login expects:
+        {
+          "username": "alice",
+          "password": "alice123"
+        }
+
+      /ask expects:
+        {
+          "username": "alice",
+          "password": "alice123",
+          "question": "Explain Kafka partitions",
+          "top_k": 5
+        }
     */
-    const API_URL = "/ask";
+    const LOGIN_URL = "/login";
+    const ASK_URL = "/ask";
 
     function App() {
+      const [user, setUser] = useState(null);
+
+      const [loginUsername, setLoginUsername] = useState("");
+      const [loginPassword, setLoginPassword] = useState("");
+      const [loginError, setLoginError] = useState("");
+      const [loginLoading, setLoginLoading] = useState(false);
+
       const [messages, setMessages] = useState([]);
       const [input, setInput] = useState("");
       const [loading, setLoading] = useState(false);
       const [topK, setTopK] = useState(5);
+
       const bottomRef = useRef(null);
 
       useEffect(() => {
         bottomRef.current?.scrollIntoView({ behavior: "smooth" });
       }, [messages, loading]);
 
+      async function handleLogin(event) {
+        event.preventDefault();
+
+        const username = loginUsername.trim();
+        const password = loginPassword.trim();
+
+        if (!username || !password || loginLoading) return;
+
+        setLoginError("");
+        setLoginLoading(true);
+
+        try {
+          const response = await fetch(LOGIN_URL, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json"
+            },
+            body: JSON.stringify({
+              username,
+              password
+            })
+          });
+
+          if (!response.ok) {
+            const errorText = await response.text();
+            let message = "Invalid username or password";
+
+            try {
+              const parsed = JSON.parse(errorText);
+              message = parsed.detail || message;
+            } catch (_) {}
+
+            throw new Error(message);
+          }
+
+          const data = await response.json();
+
+          setUser({
+            username,
+            password,
+            role: data.role
+          });
+
+          setMessages([]);
+          setInput("");
+        } catch (error) {
+          setLoginError(error.message || "Login failed");
+        } finally {
+          setLoginLoading(false);
+        }
+      }
+
+      function handleLogout() {
+        setUser(null);
+        setMessages([]);
+        setInput("");
+        setLoginPassword("");
+        setLoginError("");
+      }
+
       async function sendMessage(questionText) {
         const question = (questionText ?? input).trim();
 
-        if (!question || loading) return;
+        if (!question || loading || !user) return;
 
         const selectedTopK = Number(topK);
 
@@ -364,12 +550,14 @@
         setLoading(true);
 
         try {
-          const response = await fetch(API_URL, {
+          const response = await fetch(ASK_URL, {
             method: "POST",
             headers: {
               "Content-Type": "application/json"
             },
             body: JSON.stringify({
+              username: user.username,
+              password: user.password,
               question,
               top_k: selectedTopK
             })
@@ -398,7 +586,7 @@
             {
               role: "error",
               content:
-                "Could not reach the local API. Make sure FastAPI is running and this HTML is served from the same server.\n\n" +
+                "Could not reach the local API. Make sure FastAPI is running and this HTML is served from the same server.\\n\\n" +
                 error.message,
               createdAt: new Date().toLocaleTimeString()
             }
@@ -422,6 +610,72 @@
         "What is RAG?"
       ];
 
+      if (!user) {
+        return (
+          <div className="page">
+            <div className="login-shell">
+              <header className="header">
+                <div>
+                  <h1>Login</h1>
+                  <p>Sign in to access your role-based local RAG assistant</p>
+                </div>
+              </header>
+
+              <form className="login-form" onSubmit={handleLogin}>
+                <div className="field">
+                  <label htmlFor="username">Username</label>
+                  <input
+                    id="username"
+                    value={loginUsername}
+                    placeholder="Enter username"
+                    autoComplete="username"
+                    onChange={(event) => setLoginUsername(event.target.value)}
+                  />
+                </div>
+
+                <div className="field">
+                  <label htmlFor="password">Password</label>
+                  <input
+                    id="password"
+                    value={loginPassword}
+                    placeholder="Enter password"
+                    type="password"
+                    autoComplete="current-password"
+                    onChange={(event) => setLoginPassword(event.target.value)}
+                  />
+                </div>
+
+                {loginError && (
+                  <div className="login-error">
+                    {loginError}
+                  </div>
+                )}
+
+                <button
+                  className="login-button"
+                  type="submit"
+                  disabled={
+                    loginLoading ||
+                    !loginUsername.trim() ||
+                    !loginPassword.trim()
+                  }
+                >
+                  {loginLoading ? "Logging in..." : "Login"}
+                </button>
+
+                <div className="login-help">
+                  <strong>Demo users</strong>
+                  <br />
+                  <code>alice / alice123</code> → ai-engineer
+                  <br />
+                  <code>bob / bob123</code> → systems-engineer
+                </div>
+              </form>
+            </div>
+          </div>
+        );
+      }
+
       return (
         <div className="page">
           <div className="chat-shell">
@@ -430,8 +684,17 @@
                 <h1>Local Markdown RAG Chat</h1>
                 <p>Talk to your local FastAPI + Qdrant + Ollama assistant</p>
               </div>
+
               <div className="status">
-                API: <code>{API_URL}</code>
+                <span className="role-pill">{user.role}</span>
+                <br />
+                {user.username}
+                <br />
+                API: <code>{ASK_URL}</code>
+                <br />
+                <button className="logout-btn" onClick={handleLogout}>
+                  Logout
+                </button>
               </div>
             </header>
 
@@ -463,8 +726,8 @@
                 <div className="empty">
                   <h2>Ask your local docs</h2>
                   <p>
-                    This UI sends your question to <code>/ask</code> with a
-                    <code> top_k </code> value based on Context Depth.
+                    You are logged in as <strong>{user.role}</strong>. The backend
+                    should retrieve only chunks allowed for this role.
                   </p>
 
                   <div className="quick-prompts">
@@ -484,6 +747,7 @@
               {messages.map((message, index) => (
                 <div key={index} className={`message ${message.role}`}>
                   <div className="bubble">{message.content}</div>
+
                   <div className="meta">
                     {message.createdAt}
                     {message.topK ? ` · Context Depth: ${message.topK} chunks` : ""}
@@ -497,6 +761,9 @@
                           {source.source}
                           {source.chunk_index !== undefined
                             ? ` · chunk ${source.chunk_index}`
+                            : ""}
+                          {source.access_role
+                            ? ` · ${source.access_role}`
                             : ""}
                           {source.score !== undefined
                             ? ` · score ${Number(source.score).toFixed(3)}`
@@ -524,6 +791,7 @@
                 onChange={(event) => setInput(event.target.value)}
                 onKeyDown={handleKeyDown}
               />
+
               <button disabled={loading || !input.trim()} onClick={() => sendMessage()}>
                 {loading ? "Wait" : "Send"}
               </button>
